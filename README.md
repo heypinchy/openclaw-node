@@ -91,6 +91,7 @@ const client = new OpenClawClient({
   token: "my-secret-token", // Auth token (optional, must match gateway)
   autoReconnect: true, // Reconnect on disconnect (default: true)
   maxReconnectAttempts: 10, // Give up after N retries (default: 10)
+  caps: ["tool-events"], // Capabilities announced to the gateway (default: none)
 });
 ```
 

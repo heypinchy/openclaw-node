@@ -17,10 +17,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node-version: [20, 22]
+        node-version: [20, 22, 24]
         strip-ws: [false]
         include:
           - node-version: 22
+            strip-ws: true
+            label: " (no ws)"
+          - node-version: 24
             strip-ws: true
             label: " (no ws)"
 

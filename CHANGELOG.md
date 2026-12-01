@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Added
+
+- **`caps` option.** The capabilities the client announces in the connect handshake, for example `["tool-events"]`. The default stays an empty list.
+
+### Fixed
+
+- **A lost connection reconnects once on Node 24.** Node 24's WebSocket fires `error` and then `close` for a connection that fails or is cut, and the client reconnected on each. A Gateway that died left two connections behind, the next time four, and every event was delivered once per connection. A connection now ends once: a refused connection uses one reconnect attempt and emits `error`, and an established connection that is cut emits `disconnected` and no `error`.
+- **`disconnect()` cancels a reconnect that is already scheduled.** It used to connect again once its backoff had passed.
+- **The `ws` fallback works on Node 20.** From the ESM build `ws` was never found, and from the CommonJS build `connect()` never settled, because sending read the missing global `WebSocket`.
+
 ## 0.14.0 — 2026-07-22
 
 ### Added
