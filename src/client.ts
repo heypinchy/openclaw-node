@@ -45,14 +45,12 @@ export function parsePairingRequiredReason(raw: string): PairingRequiredEvent | 
   };
 }
 
-// Use Node.js built-in WebSocket (22+) or fall back to `ws`
-const getWebSocket = (): typeof WebSocket => {
-  if (typeof globalThis.WebSocket !== "undefined") {
-    return globalThis.WebSocket;
-  }
+// For runtimes without a built-in WebSocket (Node.js below 22). Loaded with
+// import(), because require() does not exist in the ESM build.
+const loadWsPackage = async (): Promise<typeof WebSocket> => {
   try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    return require("ws");
+    // @ts-expect-error -- optional dependency without types
+    return (await import("ws")).default;
   } catch {
     throw new Error(
       "No WebSocket implementation found. Use Node.js 22+ or install the `ws` package.",
@@ -71,6 +69,8 @@ export interface OpenClawClientOptions {
   role?: ClientRole;
   /** Requested scopes (default: operator read+write) */
   scopes?: string[];
+  /** Capabilities announced to the Gateway, e.g. "tool-events" (default: none) */
+  caps?: string[];
   /** Client identifier string */
   clientId?: string;
   /** Client version string */
@@ -178,6 +178,8 @@ export function toolResultText(payload: unknown): string {
 }
 
 const PROTOCOL_VERSION = 4;
+// `WebSocket.OPEN`, which is not a global on runtimes that need the `ws` package
+const WS_OPEN = 1;
 const DEFAULT_SCOPES = ["operator.read", "operator.write"];
 
 export class OpenClawClient extends EventEmitter {
@@ -206,6 +208,7 @@ export class OpenClawClient extends EventEmitter {
   private reconnectAttempts = 0;
   private _isConnected = false;
   private _shouldReconnect = true;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private _availableMethods: string[] = [];
   private deviceIdentity: DeviceIdentityData | null = null;
   private deviceIdentityPath: string | null = null;
@@ -320,19 +323,27 @@ export class OpenClawClient extends EventEmitter {
    */
   async connect(): Promise<HelloOk> {
     this._shouldReconnect = true;
+    this.cancelReconnect();
     this.currentAttempt = { usedPersistedToken: false, reachedHelloOk: false };
-    const WS = getWebSocket();
+    const WS = globalThis.WebSocket ?? (await loadWsPackage());
 
     return new Promise<HelloOk>((resolve, reject) => {
+      let ws: WebSocket;
       try {
-        this.ws = new WS(this.options.url) as unknown as WebSocket;
+        ws = new WS(this.options.url) as unknown as WebSocket;
       } catch (err) {
         reject(err);
         return;
       }
+      this.ws = ws;
+      // After disconnect() and connect() the old socket may end while the new
+      // one is in use. Its end must not touch the new connection's state.
+      const isSuperseded = () => this.ws !== null && this.ws !== ws;
 
+      let opened = false;
       const onOpen = () => {
-        // Wait for challenge event, then send connect request
+        // The challenge event follows; it triggers the connect request.
+        opened = true;
       };
 
       const onMessage = (event: MessageEvent | { data: string }) => {
@@ -364,21 +375,38 @@ export class OpenClawClient extends EventEmitter {
         }
       };
 
+      // Runtimes differ in what they fire when a connection fails or is cut:
+      // only "error" or only "close" (Node 22), or "error" and then "close"
+      // (Node 24, `ws`). Either way the connection has ended once.
+      let ended = false;
+
       const onError = (err: Event | Error) => {
+        // A connection that breaks once it is open is reported by its "close".
+        if (ended || opened) return;
+        ended = true;
         const error = err instanceof Error ? err : new Error("WebSocket connection failed");
-        this.emit("error", error);
         reject(error);
-        // Node.js built-in WebSocket does not fire "close" after connection error,
-        // so trigger reconnect directly from the error handler as well — and
-        // reject in-flight requests here too, since without a following "close"
-        // they would otherwise stall to the 30 s timeout.
-        this._isConnected = false;
-        this.rejectPendingRequests("connection error");
-        this.handleConnectFailure();
-        this.maybeReconnect();
+        if (isSuperseded()) return;
+        try {
+          this.emit("error", error);
+        } finally {
+          // Runs even if a listener throws, or there is none. No "close" may
+          // follow (Node 22), so reconnect and reject in-flight requests here;
+          // the latter would otherwise stall to the 30 s timeout.
+          this._isConnected = false;
+          this.rejectPendingRequests("connection error");
+          this.handleConnectFailure();
+          this.maybeReconnect();
+        }
       };
 
       const onClose = (event?: { code?: number; reason?: string }) => {
+        if (ended) return;
+        ended = true;
+        if (isSuperseded()) {
+          reject(new Error("WebSocket closed before handshake completed"));
+          return;
+        }
         this._isConnected = false;
         // Fail in-flight requests immediately rather than letting them stall to
         // the 30 s request timeout — the caller's reconnect/retry logic recovers
@@ -397,10 +425,10 @@ export class OpenClawClient extends EventEmitter {
         this.maybeReconnect();
       };
 
-      this.ws.addEventListener("open", onOpen);
-      this.ws.addEventListener("message", onMessage as never);
-      this.ws.addEventListener("error", onError as never);
-      this.ws.addEventListener("close", onClose);
+      ws.addEventListener("open", onOpen);
+      ws.addEventListener("message", onMessage as never);
+      ws.addEventListener("error", onError as never);
+      ws.addEventListener("close", onClose);
     });
   }
 
@@ -409,11 +437,13 @@ export class OpenClawClient extends EventEmitter {
    */
   async disconnect(): Promise<void> {
     this._shouldReconnect = false;
+    this.cancelReconnect();
     if (this.ws) {
       this.ws.close();
       this.ws = null;
     }
     this._isConnected = false;
+    this.rejectPendingRequests("disconnected");
   }
 
   /**
@@ -1043,7 +1073,7 @@ export class OpenClawClient extends EventEmitter {
       },
       role,
       scopes,
-      caps: [],
+      caps: this.options.caps ?? [],
       commands: [],
       permissions: {},
       auth: {
@@ -1063,7 +1093,7 @@ export class OpenClawClient extends EventEmitter {
   }
 
   private send(msg: Record<string, unknown>): void {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+    if (!this.ws || this.ws.readyState !== WS_OPEN) {
       throw new Error("Not connected to OpenClaw Gateway");
     }
     this.ws.send(JSON.stringify(msg));
@@ -1086,10 +1116,16 @@ export class OpenClawClient extends EventEmitter {
     );
     this.reconnectAttempts++;
 
-    setTimeout(() => {
+    this.cancelReconnect();
+    this.reconnectTimer = setTimeout(() => {
       this.connect().catch((err) => {
         this.emit("error", err);
       });
     }, delay);
+  }
+
+  private cancelReconnect(): void {
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
   }
 }
