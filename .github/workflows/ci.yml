@@ -68,6 +68,26 @@ jobs:
       - name: Verify ESM export
         run: node --input-type=module -e "import { OpenClawClient } from './dist/index.mjs'; if (!OpenClawClient) throw new Error('ESM export missing')"
 
+      # vitest runs src; this covers the fallback in the built files, which the
+      # ESM build once could not load at all. Nothing listens on port 1.
+      - name: Verify ws fallback of the build
+        if: ${{ !matrix.strip-ws }}
+        run: |
+          for file in index.js index.mjs; do
+            node --input-type=module -e "
+              delete globalThis.WebSocket;
+              const { OpenClawClient } = await import('./dist/$file');
+              const client = new OpenClawClient({
+                url: 'ws://127.0.0.1:1',
+                deviceIdentityPath: process.env.RUNNER_TEMP + '/device-identity.json',
+                autoReconnect: false,
+              });
+              client.on('error', () => {});
+              const message = await client.connect().then(() => 'connected', (err) => err.message);
+              if (message !== 'WebSocket connection failed') throw new Error('$file: ' + message);
+            "
+          done
+
       - name: Verify package contents
         if: matrix.node-version == 22 && !matrix.strip-ws
         run: |

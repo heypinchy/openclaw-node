@@ -13,6 +13,8 @@ export interface FakeGateway {
   handshakes: Record<string, unknown>[];
   /** How many connections are open now. */
   connectionCount: () => number;
+  /** From now on, leave connect requests unanswered. */
+  holdHandshakes: () => void;
   /** Cut every connection without a close frame, as a killed gateway does. */
   cutConnections: () => void;
   close: () => Promise<void>;
@@ -58,6 +60,7 @@ export async function startFakeGateway(): Promise<FakeGateway> {
   const sockets = new Set<Duplex>();
   const handshakes: Record<string, unknown>[] = [];
   const server = createServer();
+  let held = false;
 
   server.on("upgrade", (request, socket) => {
     sockets.add(socket);
@@ -81,6 +84,7 @@ export async function startFakeGateway(): Promise<FakeGateway> {
         const message = JSON.parse(payload.toString());
         if (message.method !== "connect") return;
         handshakes.push(message.params);
+        if (held) return;
         send({
           type: "res",
           id: message.id,
@@ -101,6 +105,9 @@ export async function startFakeGateway(): Promise<FakeGateway> {
     url: `ws://127.0.0.1:${(server.address() as AddressInfo).port}`,
     handshakes,
     connectionCount: () => sockets.size,
+    holdHandshakes: () => {
+      held = true;
+    },
     cutConnections,
     close: () => {
       cutConnections();

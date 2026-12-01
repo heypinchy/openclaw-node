@@ -88,13 +88,77 @@ describe("the end of a connection, on a real socket", () => {
   });
 
   it("stays disconnected when disconnect() is called while a reconnect is due", async () => {
-    await newClient({ reconnectIntervalMs: 50 }).connect();
+    await newClient({ reconnectIntervalMs: 120 }).connect();
     gateway.cutConnections();
     await vi.waitFor(() => expect(count("disconnected")).toBe(1));
     await client.disconnect();
-    await settle();
+    await new Promise((resolve) => setTimeout(resolve, 300));
     expect(gateway.handshakes).toHaveLength(1);
     expect(gateway.connectionCount()).toBe(0);
+  });
+
+  describe("after disconnect() and connect() in a row, when the old socket ends late", () => {
+    beforeEach(async () => {
+      await newClient().connect();
+      await client.disconnect();
+      await client.connect();
+      await settle();
+    });
+
+    it("keeps the one new connection", () => {
+      expect(gateway.handshakes).toHaveLength(2);
+      expect(gateway.connectionCount()).toBe(1);
+      expect(client.isConnected).toBe(true);
+    });
+
+    it("reports a cut of the new connection as disconnected, not as an error", async () => {
+      events.length = 0;
+      gateway.cutConnections();
+      await vi.waitFor(() => expect(count("connected")).toBe(1));
+      expect(events).toEqual(["disconnected", "connected"]);
+    });
+  });
+
+  it("rejects the requests that disconnect() leaves unanswered", async () => {
+    await newClient().connect();
+    const rejected = expect(client.request("never.answered")).rejects.toThrow(
+      "Not connected to OpenClaw Gateway",
+    );
+    await client.disconnect();
+    await client.connect();
+    await rejected;
+  });
+
+  it("reports a connection cut during the handshake as disconnected, not as an error", async () => {
+    gateway.holdHandshakes();
+    const connecting = newClient({ maxReconnectAttempts: 0 }).connect();
+    const rejected = expect(connecting).rejects.toThrow("closed before handshake");
+    await vi.waitFor(() => expect(gateway.handshakes).toHaveLength(1));
+    gateway.cutConnections();
+    await rejected;
+    expect(count("disconnected")).toBe(1);
+    expect(events.filter((event) => event.includes("connection failed"))).toEqual([]);
+  });
+
+  it("rejects connect() and reconnects even when an error listener throws", async () => {
+    await gateway.close();
+    newClient();
+    const thrown = new Error("listener");
+    client.once("error", () => {
+      throw thrown;
+    });
+    const uncaught: unknown[] = [];
+    const existing = process.listeners("uncaughtException");
+    process.removeAllListeners("uncaughtException");
+    process.on("uncaughtException", (err) => uncaught.push(err));
+    try {
+      await expect(client.connect()).rejects.toThrow();
+      await vi.waitFor(() => expect(count("error:")).toBeGreaterThan(1));
+    } finally {
+      process.removeAllListeners("uncaughtException");
+      for (const listener of existing) process.on("uncaughtException", listener);
+    }
+    expect(uncaught.every((err) => err === thrown)).toBe(true);
   });
 
   it("sends the capabilities it was given, and none by default", async () => {

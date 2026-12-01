@@ -324,20 +324,26 @@ export class OpenClawClient extends EventEmitter {
   async connect(): Promise<HelloOk> {
     this._shouldReconnect = true;
     this.cancelReconnect();
-    const attempt = { usedPersistedToken: false, reachedHelloOk: false };
-    this.currentAttempt = attempt;
+    this.currentAttempt = { usedPersistedToken: false, reachedHelloOk: false };
     const WS = globalThis.WebSocket ?? (await loadWsPackage());
 
     return new Promise<HelloOk>((resolve, reject) => {
+      let ws: WebSocket;
       try {
-        this.ws = new WS(this.options.url) as unknown as WebSocket;
+        ws = new WS(this.options.url) as unknown as WebSocket;
       } catch (err) {
         reject(err);
         return;
       }
+      this.ws = ws;
+      // After disconnect() and connect() the old socket may end while the new
+      // one is in use. Its end must not touch the new connection's state.
+      const isSuperseded = () => this.ws !== null && this.ws !== ws;
 
+      let opened = false;
       const onOpen = () => {
-        // Wait for challenge event, then send connect request
+        // The challenge event follows; it triggers the connect request.
+        opened = true;
       };
 
       const onMessage = (event: MessageEvent | { data: string }) => {
@@ -375,23 +381,32 @@ export class OpenClawClient extends EventEmitter {
       let ended = false;
 
       const onError = (err: Event | Error) => {
-        // An established connection that breaks is reported by its "close".
-        if (ended || attempt.reachedHelloOk) return;
+        // A connection that breaks once it is open is reported by its "close".
+        if (ended || opened) return;
         ended = true;
         const error = err instanceof Error ? err : new Error("WebSocket connection failed");
-        this.emit("error", error);
         reject(error);
-        // No "close" may follow (Node 22), so reconnect and reject in-flight
-        // requests here; the latter would otherwise stall to the 30 s timeout.
-        this._isConnected = false;
-        this.rejectPendingRequests("connection error");
-        this.handleConnectFailure();
-        this.maybeReconnect();
+        if (isSuperseded()) return;
+        try {
+          this.emit("error", error);
+        } finally {
+          // Runs even if a listener throws, or there is none. No "close" may
+          // follow (Node 22), so reconnect and reject in-flight requests here;
+          // the latter would otherwise stall to the 30 s timeout.
+          this._isConnected = false;
+          this.rejectPendingRequests("connection error");
+          this.handleConnectFailure();
+          this.maybeReconnect();
+        }
       };
 
       const onClose = (event?: { code?: number; reason?: string }) => {
         if (ended) return;
         ended = true;
+        if (isSuperseded()) {
+          reject(new Error("WebSocket closed before handshake completed"));
+          return;
+        }
         this._isConnected = false;
         // Fail in-flight requests immediately rather than letting them stall to
         // the 30 s request timeout — the caller's reconnect/retry logic recovers
@@ -410,10 +425,10 @@ export class OpenClawClient extends EventEmitter {
         this.maybeReconnect();
       };
 
-      this.ws.addEventListener("open", onOpen);
-      this.ws.addEventListener("message", onMessage as never);
-      this.ws.addEventListener("error", onError as never);
-      this.ws.addEventListener("close", onClose);
+      ws.addEventListener("open", onOpen);
+      ws.addEventListener("message", onMessage as never);
+      ws.addEventListener("error", onError as never);
+      ws.addEventListener("close", onClose);
     });
   }
 
@@ -428,6 +443,7 @@ export class OpenClawClient extends EventEmitter {
       this.ws = null;
     }
     this._isConnected = false;
+    this.rejectPendingRequests("disconnected");
   }
 
   /**
@@ -1100,6 +1116,7 @@ export class OpenClawClient extends EventEmitter {
     );
     this.reconnectAttempts++;
 
+    this.cancelReconnect();
     this.reconnectTimer = setTimeout(() => {
       this.connect().catch((err) => {
         this.emit("error", err);
