@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Turns stay separated with newer Gateways.** OpenClaw sends the cumulative `text` only on the first frame of each assistant message. The client lost track of what it had seen, so no `done` chunk marked the boundary after a tool call and the next turn's text ran into the previous one.
 - **The `ws` fallback works on Node 20.** From the ESM build `ws` was never found, and from the CommonJS build `connect()` never settled, because sending read the missing global `WebSocket`.
 
+### Security
+
+- **The `ws` fallback requires 8.23.0 or newer**, which fixes a memory exhaustion through unbounded automatic pong responses ([GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr)).
+
 ## 0.14.0 — 2026-07-22
 
 ### Added
