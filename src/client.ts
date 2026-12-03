@@ -552,7 +552,9 @@ export class OpenClawClient extends EventEmitter {
                 if (delta === text && cumulativeLength > 0) {
                   chunks.push({ type: "done", text: "", runId });
                 }
-                cumulativeLength = (text ?? "").length;
+                // Newer Gateways send `text` only on the first frame of an
+                // assistant item, so count the deltas in between.
+                cumulativeLength = text?.length ?? cumulativeLength + delta.length;
                 chunks.push({ type: "text", text: delta, runId });
                 resolveChunk?.();
               }

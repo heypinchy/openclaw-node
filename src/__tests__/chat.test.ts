@@ -1019,6 +1019,68 @@ describe("Chat streaming", () => {
     expect(chunks[2].type === "text" && chunks[2].text).toBe("Here is the answer.");
   });
 
+  it("separates turns when only the first frame of each assistant item carries `text`", async () => {
+    // Frames captured from an OpenClaw 2026.12.1 Gateway: `text` is sent on the
+    // first frame of each assistant item only, every later frame has `delta`.
+    const ws = getMockWs();
+    const sentBefore = ws.sent.length;
+
+    const chunks: ChatChunk[] = [];
+    const gen = client.chat("Tell me about X");
+    const consumePromise = (async () => {
+      for await (const chunk of gen) {
+        chunks.push(chunk);
+      }
+    })();
+
+    await new Promise((r) => setTimeout(r, 0));
+    const requestId = JSON.parse(ws.sent[sentBefore]).id;
+    ws.simulateMessage({
+      type: "res",
+      id: requestId,
+      ok: true,
+      payload: { runId: requestId, status: "accepted" },
+    });
+
+    const event = (stream: string, data: Record<string, unknown>) =>
+      ws.simulateMessage({
+        type: "event",
+        event: "agent",
+        payload: { runId: requestId, stream, data },
+      });
+
+    event("assistant", { text: "First", delta: "First", itemId: "a:1" });
+    event("assistant", { delta: " turn", itemId: "a:1" });
+    event("tool", { phase: "start", name: "agents_wait", toolCallId: "c1" });
+    event("tool", {
+      phase: "result",
+      name: "agents_wait",
+      toolCallId: "c1",
+      result: { content: [{ type: "text", text: "ok" }] },
+    });
+    event("assistant", { text: "Second", delta: "Second", itemId: "a:2" });
+    event("assistant", { delta: " turn", itemId: "a:2" });
+
+    ws.simulateMessage({
+      type: "res",
+      id: requestId,
+      ok: true,
+      payload: { runId: requestId, status: "ok", result: { payloads: [] } },
+    });
+    await consumePromise;
+
+    expect(chunks.map((c) => [c.type, c.type === "text" ? c.text : ""])).toEqual([
+      ["text", "First"],
+      ["text", " turn"],
+      ["tool_use", ""],
+      ["tool_result", ""],
+      ["done", ""],
+      ["text", "Second"],
+      ["text", " turn"],
+      ["done", ""],
+    ]);
+  });
+
   it("does not emit a spurious 'done' between the first token and subsequent tokens of the same turn", async () => {
     // Regression: on providers that stream token-by-token, the first
     // event of a turn has delta === text (because text starts at length
