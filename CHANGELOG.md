@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 0.15.0 — 2026-12-03
 
 ### Added
 
@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`disconnect()` and `connect()` in a row leave one connection.** The old socket's late end reconnected a second time beside the new connection and reset its state. `disconnect()` now also rejects requests that are still unanswered at once.
 - **A throwing or missing `error` listener no longer keeps `connect()` pending** or stops the reconnect after a refused connection.
 - **`disconnect()` cancels a reconnect that is already scheduled.** It used to connect again once its backoff had passed.
+- **Turns stay separated with newer Gateways.** OpenClaw sends the cumulative `text` only on the first frame of each assistant message. The client lost track of what it had seen, so no `done` chunk marked the boundary after a tool call and the next turn's text ran into the previous one.
 - **The `ws` fallback works on Node 20.** From the ESM build `ws` was never found, and from the CommonJS build `connect()` never settled, because sending read the missing global `WebSocket`.
 
 ## 0.14.0 — 2026-07-22
