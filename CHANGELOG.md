@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.15.1 — 2026-12-12
+
+Same code as 0.15.0, which never reached npm: its publish run failed on an expired token and left a provenance entry behind that blocked a second attempt. Use 0.15.1.
+
 ## 0.15.0 — 2026-12-03
 
 ### Added
