@@ -44,6 +44,37 @@ describe("Auto-reconnect with exponential backoff", () => {
     expect(ws2).not.toBe(ws1);
   });
 
+  it.each([
+    { name: "maxReconnectDelayMs", option: { maxReconnectDelayMs: 5000 }, cap: 5000 },
+    { name: "the 30s default", option: {}, cap: 30000 },
+  ])("never waits longer than $name between attempts", async ({ option, cap }) => {
+    client = new OpenClawClient({
+      url: "ws://localhost:18789",
+      deviceIdentityPath: path.join(tmpDir, "device-identity.json"),
+      reconnectIntervalMs: 1000,
+      maxReconnectAttempts: 20,
+      ...option,
+    });
+    client.on("error", () => {});
+    await completeHandshake(client);
+
+    // A gateway that stays down for a while: enough failed attempts to push
+    // the doubling well past the cap.
+    for (let attempt = 0; attempt < 7; attempt++) {
+      const ws = getMockWs();
+      ws.simulateClose();
+      await vi.advanceTimersByTimeAsync(Math.min(1000 * 2 ** attempt, cap));
+      expect(getMockWs()).not.toBe(ws);
+    }
+
+    const ws = getMockWs();
+    ws.simulateClose();
+    await vi.advanceTimersByTimeAsync(cap - 1);
+    expect(getMockWs()).toBe(ws);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(getMockWs()).not.toBe(ws);
+  });
+
   it("uses exponential backoff: 1s, 2s, 4s, 8s", async () => {
     client = new OpenClawClient({
       url: "ws://localhost:18789",

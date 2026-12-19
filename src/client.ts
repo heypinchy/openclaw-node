@@ -79,6 +79,13 @@ export interface OpenClawClientOptions {
   autoReconnect?: boolean;
   /** Base reconnect interval in ms (default: 1000) */
   reconnectIntervalMs?: number;
+  /**
+   * Longest wait between two reconnect attempts in ms (default: 30000). The
+   * wait doubles up to this value, so it is also how late a client can notice
+   * that a restarted gateway is back. A lower cap also uses up
+   * `maxReconnectAttempts` sooner.
+   */
+  maxReconnectDelayMs?: number;
   /** Max reconnect attempts (default: 10) */
   maxReconnectAttempts?: number;
   /** Maximum incoming message size in bytes (default: 5 * 1024 * 1024) */
@@ -192,6 +199,7 @@ export class OpenClawClient extends EventEmitter {
       | "scopes"
       | "autoReconnect"
       | "reconnectIntervalMs"
+      | "maxReconnectDelayMs"
       | "maxReconnectAttempts"
       | "maxMessageSize"
     >
@@ -230,6 +238,7 @@ export class OpenClawClient extends EventEmitter {
       scopes: DEFAULT_SCOPES,
       autoReconnect: true,
       reconnectIntervalMs: 1000,
+      maxReconnectDelayMs: 30000,
       maxReconnectAttempts: 10,
       maxMessageSize: 5 * 1024 * 1024,
       ...options,
@@ -1114,7 +1123,7 @@ export class OpenClawClient extends EventEmitter {
 
     const delay = Math.min(
       this.options.reconnectIntervalMs * Math.pow(2, this.reconnectAttempts),
-      30000,
+      this.options.maxReconnectDelayMs,
     );
     this.reconnectAttempts++;
 

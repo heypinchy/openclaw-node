@@ -90,6 +90,8 @@ const client = new OpenClawClient({
   url: "ws://localhost:18789", // Gateway address (required)
   token: "my-secret-token", // Auth token (optional, must match gateway)
   autoReconnect: true, // Reconnect on disconnect (default: true)
+  reconnectIntervalMs: 1000, // First reconnect delay, doubled per failed attempt (default: 1000)
+  maxReconnectDelayMs: 30000, // Cap for the doubling reconnect delay (default: 30000)
   maxReconnectAttempts: 10, // Give up after N retries (default: 10)
   caps: ["tool-events"], // Capabilities announced to the gateway (default: none)
 });
@@ -297,7 +299,7 @@ If the OpenClaw Gateway bumps its protocol version, you'll need a matching openc
 
 - **Streaming** — AsyncIterator-based, get responses token by token
 - **Tool events** — See which tools agents use and what they return (`tool_use` / `tool_result` chunks)
-- **Auto-reconnect** — Exponential backoff, configurable retries
+- **Auto-reconnect** — Exponential backoff with a configurable delay cap and retry limit
 - **TypeScript-first** — Full type definitions for all protocol messages
 - **Zero config** — Handles the full WebSocket protocol (handshake, auth, keepalive) for you
 - **Lightweight** — Zero required dependencies on Node.js 22+
