@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **`maxReconnectDelayMs` option.** The longest wait between two reconnect attempts. The wait doubles up to this value, so it is also how late a client can notice that a restarted Gateway is back. The default stays 30000 ms.
+- **`maxReconnectDelayMs` option.** The longest wait between two reconnect attempts. The wait doubles up to this value, so it is also how late a client can notice that a restarted Gateway is back. The default stays 30000 ms. A lower cap also uses up `maxReconnectAttempts` sooner, so raise that or use `Infinity` to keep retrying as long.
 
 ## 0.15.1 — 2026-12-12
 

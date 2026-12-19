@@ -82,7 +82,8 @@ export interface OpenClawClientOptions {
   /**
    * Longest wait between two reconnect attempts in ms (default: 30000). The
    * wait doubles up to this value, so it is also how late a client can notice
-   * that a restarted gateway is back.
+   * that a restarted gateway is back. A lower cap also uses up
+   * `maxReconnectAttempts` sooner.
    */
   maxReconnectDelayMs?: number;
   /** Max reconnect attempts (default: 10) */
