@@ -90,6 +90,7 @@ const client = new OpenClawClient({
   url: "ws://localhost:18789", // Gateway address (required)
   token: "my-secret-token", // Auth token (optional, must match gateway)
   autoReconnect: true, // Reconnect on disconnect (default: true)
+  maxReconnectDelayMs: 30000, // Cap for the doubling reconnect delay (default: 30000)
   maxReconnectAttempts: 10, // Give up after N retries (default: 10)
   caps: ["tool-events"], // Capabilities announced to the gateway (default: none)
 });
